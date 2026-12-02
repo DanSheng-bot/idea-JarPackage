@@ -12,7 +12,6 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.fileEditor.FileDocumentManager
-import com.intellij.openapi.module.Module
 import com.intellij.openapi.observable.properties.PropertyGraph
 import com.intellij.openapi.observable.util.not
 import com.intellij.openapi.project.Project
@@ -34,11 +33,12 @@ import java.util.*
 import javax.swing.JComponent
 import kotlin.coroutines.resume
 import kotlin.time.Duration.Companion.seconds
+import com.intellij.openapi.module.Module as IdeaModule
 
 class PackageJarDialog(private val dataContext: DataContext) : DialogWrapper(true) {
 
     private val project: Project = dataContext.getData(CommonDataKeys.PROJECT)!!
-    private val module = dataContext.getData(LangDataKeys.MODULE)!!
+    private val module: IdeaModule = dataContext.getData(LangDataKeys.MODULE)!!
     private val virtualFiles = dataContext.getData(CommonDataKeys.VIRTUAL_FILE_ARRAY)!!
 
     // 状态变量
@@ -142,7 +142,6 @@ class PackageJarDialog(private val dataContext: DataContext) : DialogWrapper(tru
         }
         val packageService = project.service<PackageService>()
         packageService.coroutineScope.launch {
-            executeBuild(project, module)
             delay(1.seconds)
             if (executeBuild(project, module)) {
                 delay(1.seconds)
@@ -151,7 +150,7 @@ class PackageJarDialog(private val dataContext: DataContext) : DialogWrapper(tru
         }
     }
 
-    suspend fun executeBuild(project: Project, ideaModule: Module): Boolean {
+    suspend fun executeBuild(project: Project, ideaModule: IdeaModule): Boolean {
         val taskManager = ProjectTaskManager.getInstance(project)
         // 使用 ProjectTaskListener 订阅编译总线
         val isSuccess = suspendCancellableCoroutine { continuation ->

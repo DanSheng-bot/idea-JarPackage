@@ -11,15 +11,19 @@ import com.intellij.openapi.roots.CompilerModuleExtension
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiPackage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.io.IOException
 import kotlin.time.Duration.Companion.seconds
+import com.intellij.openapi.module.Module as IdeaModule
 
 abstract class Packager(dataContext: DataContext) {
 
     protected val project: Project = dataContext.getData(CommonDataKeys.PROJECT)!!
     protected val virtualFiles: Array<VirtualFile> = dataContext.getData(CommonDataKeys.VIRTUAL_FILE_ARRAY)!!
-    protected val module = dataContext.getData(LangDataKeys.MODULE)!!
+    protected val module: IdeaModule = dataContext.getData(LangDataKeys.MODULE)!!
     val outputRoots: ArrayList<VirtualFile> = arrayListOf()
 
     suspend fun invoke() {
@@ -47,7 +51,11 @@ abstract class Packager(dataContext: DataContext) {
                 pack()
             }
         }.onFailure {
-            Messages.error(project, it.localizedMessage)
+            if (it is CancellationException) {
+                currentCoroutineContext().ensureActive()
+            } else {
+                Messages.error(project, it.localizedMessage)
+            }
         }
     }
 
