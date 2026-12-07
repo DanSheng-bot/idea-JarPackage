@@ -20,7 +20,6 @@ import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages.showErrorDialog
 import com.intellij.psi.JavaDirectoryService
 import com.intellij.psi.PsiManager
-import com.intellij.task.ProjectTaskListener
 import com.intellij.task.ProjectTaskManager
 import com.intellij.ui.dsl.builder.*
 import kotlinx.coroutines.launch
@@ -148,24 +147,18 @@ class PackageJarDialog(private val dataContext: DataContext) : DialogWrapper(tru
 
     suspend fun executeBuild(project: Project, ideaModule: IdeaModule): Boolean {
         val taskManager = ProjectTaskManager.getInstance(project)
-        // 使用 ProjectTaskListener 订阅编译总线
-        val isSuccess = suspendCancellableCoroutine { continuation ->
-            val connection = project.messageBus.connect()
-            continuation.invokeOnCancellation {
-                connection.disconnect()
-            }
-            connection.subscribe(ProjectTaskListener.TOPIC, object : ProjectTaskListener {
-                override fun finished(result: ProjectTaskManager.Result) {
-                    connection.disconnect()
-                    continuation.resume(!result.hasErrors() && !result.isAborted)
-                }
-            })
-            when {
+        // 直接等待本次 build/rebuild 的 Promise，避免被其它构建完成的全局事件提前唤醒
+        return suspendCancellableCoroutine { continuation ->
+            val promise = when {
                 fastMode -> taskManager.build(ideaModule)
                 else -> taskManager.rebuild(ideaModule)
             }
+            promise.onSuccess { result ->
+                continuation.resume(!result.hasErrors() && !result.isAborted)
+            }.onError {
+                continuation.resume(false)
+            }
         }
-        return isSuccess
     }
 
     // --- 数据持久化逻辑
