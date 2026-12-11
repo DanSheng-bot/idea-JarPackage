@@ -3,6 +3,7 @@ package com.github.gedoor.jarpackage.ui
 import com.github.gedoor.jarpackage.pack.PackageService
 import com.github.gedoor.jarpackage.pack.impl.AllPacker
 import com.github.gedoor.jarpackage.pack.impl.EachPacker
+import com.github.gedoor.jarpackage.util.BuildFreshnessChecker
 import com.github.gedoor.jarpackage.util.Messages
 import com.github.gedoor.jarpackage.util.Util
 import com.intellij.openapi.actionSystem.CommonDataKeys
@@ -139,19 +140,53 @@ class PackageJarDialog(private val dataContext: DataContext) : DialogWrapper(tru
         }
         val packageService = project.service<PackageService>()
         packageService.coroutineScope.launch {
-            if (executeBuild(project, module)) {
-                packager.invoke()
+            // 1. 编译（快模式为增量 build，否则为完整 rebuild）
+            if (!executeBuild(project, module, fastMode)) return@launch
+
+            // 2. 刷新编译产物并检测是否有 class 落后于源码（增量编译偶尔会漏编译）
+            val outputRoots = BuildFreshnessChecker.resolveOutputRoots(module)
+            if (outputRoots.isEmpty()) {
+                Messages.error(project, "Cannot locate compiler output directory, package aborted")
+                return@launch
             }
+            var stale = BuildFreshnessChecker.findStale(module, outputRoots)
+
+            // 3. 快模式下发现过期产物，自动改为完整 rebuild 再复检
+            if (stale.isNotEmpty() && fastMode) {
+                Messages.info(project, "检测到 ${stale.size} 个类的编译产物落后于源码，正在完整重新编译…")
+                if (!executeBuild(project, module, false)) return@launch
+                BuildFreshnessChecker.resolveOutputRoots(module) // rebuild 后再次刷新 VFS
+                stale = BuildFreshnessChecker.findStale(module, outputRoots)
+            }
+
+            // 4. 仍然过期则中止打包并明确报错，避免打出旧代码
+            if (stale.isNotEmpty()) {
+                val details = stale.joinToString("\n") { it.source.path }
+                Messages.error(project, "检测到过期的编译产物，已中止打包：\n$details")
+                ApplicationManager.getApplication().invokeLater {
+                    showErrorDialog(
+                        project,
+                        "以下源码的编译产物不是最新，已中止打包：\n\n$details\n\n" +
+                                "请确认编译成功，或取消 Fast mode 后重试。",
+                        "Stale Compiled Classes"
+                    )
+                }
+                return@launch
+            }
+
+            // 5. 编译产物均为最新，执行打包
+            packager.invoke()
         }
     }
 
-    suspend fun executeBuild(project: Project, ideaModule: IdeaModule): Boolean {
+    suspend fun executeBuild(project: Project, ideaModule: IdeaModule, useFastMode: Boolean = fastMode): Boolean {
         val taskManager = ProjectTaskManager.getInstance(project)
         // 直接等待本次 build/rebuild 的 Promise，避免被其它构建完成的全局事件提前唤醒
         return suspendCancellableCoroutine { continuation ->
-            val promise = when {
-                fastMode -> taskManager.build(ideaModule)
-                else -> taskManager.rebuild(ideaModule)
+            val promise = if (useFastMode) {
+                taskManager.build(ideaModule)
+            } else {
+                taskManager.rebuild(ideaModule)
             }
             promise.onSuccess { result ->
                 continuation.resume(!result.hasErrors() && !result.isAborted)
