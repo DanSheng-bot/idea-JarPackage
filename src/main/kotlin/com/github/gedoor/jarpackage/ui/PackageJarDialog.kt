@@ -139,6 +139,7 @@ class PackageJarDialog(private val dataContext: DataContext) : DialogWrapper(tru
             // 空块，作用：等待UI消息队列执行完毕，保证save任务落盘
         }
         val packageService = project.service<PackageService>()
+        Messages.info(project, "start build")
         packageService.coroutineScope.launch {
             // 1. 编译（快模式为增量 build，否则为完整 rebuild）
             if (!executeBuild(project, module, fastMode)) return@launch
